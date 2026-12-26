@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cd-demo
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cd-demo
+  template:
+    metadata:
+      labels:
+        app: cd-demo
+    spec:
+      containers:
+        - name: cd-demo
+          image: cd-demo:1.0
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cd-demo
+spec:
+  selector:
+    app: cd-demo
+  ports:
+    - port: 80
+      targetPort: 80
+  type: ClusterIP

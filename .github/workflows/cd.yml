@@ -1,0 +1,130 @@
+name: Continuous Delivery Practice
+
+on:
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+    inputs:
+      message:
+        description: Website deployment message
+        required: false
+        default: Continuous Delivery successful
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-practice
+  cancel-in-progress: false
+
+jobs:
+  staging:
+    name: Validate Staging Environment
+    runs-on: ubuntu-latest
+    environment: Staging
+
+    steps:
+      - name: Verify environment secret
+        env:
+          DEMO_API_KEY: ${{ secrets.DEMO_API_KEY }}
+        run: |
+          test -n "$DEMO_API_KEY"
+          echo "Staging secret is available."
+
+  cloud-deployment:
+    name: CloudFormation and Terraform Blue-Green
+    needs: staging
+    runs-on: ubuntu-latest
+    environment: AWS-Lab
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false
+
+      - name: Deploy, verify, switch and destroy
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+          AWS_DEFAULT_REGION: us-east-1
+          AWS_REGION: us-east-1
+          AWS_PAGER: ""
+          SITE_MESSAGE: ${{ inputs.message || 'Continuous Delivery successful' }}
+        run: bash scripts/cloud-lab.sh
+
+  serverless-test:
+    name: Serverless Handler Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Test Lambda handler locally
+        run: node serverless/test.js
+
+  kubernetes:
+    name: Kubernetes Deployment
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create Kubernetes cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: cd-demo
+
+      - name: Build Docker image
+        run: docker build -t cd-demo:1.0 kubernetes/
+
+      - name: Load image into local cluster
+        run: kind load docker-image cd-demo:1.0 --name cd-demo
+
+      - name: Deploy application
+        run: |
+          kubectl apply -f kubernetes/deployment.yml
+          kubectl rollout status deployment/cd-demo --timeout=180s
+
+      - name: Verify application
+        run: |
+          kubectl get nodes
+          kubectl get pods
+          kubectl get svc
+          kubectl exec deployment/cd-demo -- wget -qO- http://cd-demo/
+
+      - name: Cleanup Kubernetes
+        if: always()
+        run: kind delete cluster --name cd-demo
+
+  production:
+    name: Promote to Production Simulation
+    needs:
+      - cloud-deployment
+      - serverless-test
+      - kubernetes
+    runs-on: ubuntu-latest
+    environment: Production
+
+    steps:
+      - name: Confirm verification
+        run: |
+          echo "All deployment checks passed."
+          echo "Production promotion simulation successful."
