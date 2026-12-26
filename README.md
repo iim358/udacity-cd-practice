@@ -17,3 +17,4 @@ Udacity Cloud DevOps Engineer - Course 5, Lesson 4.
 AWS infrastructure is temporary. Blue-Green traffic switching
 is simulated. Kubernetes runs on an ephemeral GitHub runner.
 No production resources are deployed.
+Developer preview validation.
